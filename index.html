@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>スナック給与管理</title>
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="給与管理"><meta name="robots" content="noindex">
+<meta name="claude:search" content="スナックのスタッフの出勤と給与を管理するスマホ向けアプリ。出勤時間・同伴・ドリンクを入力すると月別の給与明細を自動計算し、CSV出力やバックアップもできる黒と金のデザイン。">
+<style>
+:root{color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:#0c0b09;color:#f6f2e8;font:16px/1.5 -apple-system,"Hiragino Sans",sans-serif}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:#0c0b09;z-index:10}
+main{max-width:480px;margin:auto;padding:16px 16px 100px}
+h1{font-size:20px;color:#d4af37;margin:4px 0 16px}
+.card{background:#181612;border:1px solid #4a3f1f;border-radius:14px;padding:14px;margin-bottom:12px}
+.big{font-size:34px;font-weight:700;color:#e6c65c;font-variant-numeric:tabular-nums}
+label{display:block;font-size:13px;color:#bdb49c;margin:10px 0 4px}
+textarea{width:100%;font-size:16px;background:#100f0c;color:inherit;border:1px solid #5a4d27;border-radius:10px;padding:8px}
+input,select{display:block;width:100%;min-width:0;min-height:48px;font-size:17px;padding:8px 12px;border-radius:10px;border:1px solid #5a4d27;background:#100f0c;color:inherit;appearance:none;-webkit-appearance:none}
+select{appearance:auto;-webkit-appearance:menulist}
+button{min-height:48px;border-radius:10px;border:1px solid #d4af37;background:none;color:#e6c65c;font-size:16px;padding:8px 14px}
+.gold{background:#d4af37;color:#111;font-weight:700}
+.wide{width:100%;margin-top:14px}
+.row{display:flex;gap:8px;justify-content:space-between;align-items:center}
+.row.btn>*{flex:1;margin-top:10px}
+.line{display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid #2b261a}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#141310;border-top:1px solid #4a3f1f;padding-bottom:env(safe-area-inset-bottom,0px)}
+nav button{flex:1;border:0;font-size:12px;min-height:58px;padding:0;color:#8f8873}
+nav button.on{color:#e6c65c;font-weight:700}
+#modal{position:fixed;inset:0;background:#000c;display:none;align-items:center;justify-content:center;padding:24px;z-index:20}
+#msg{color:#ffb4a0;min-height:1em}
+</style></head><body>
+<main><div id="msg">読み込み中…</div><div id="view"></div></main>
+<nav id="nav"></nav>
+<div id="modal"><div class="card" style="width:100%;max-width:360px"><p id="mt"></p><div class="row btn"><button id="no">キャンセル</button><button id="ok" class="gold">OK</button></div></div></div>
+<script>
+//CALC
+const DEF={douhan:2000,drink:100,nontax:5000,rate:10.21,round:"floor",basis:"work"};
+function mins(a,b){const t=s=>+s.slice(0,2)*60+ +s.slice(3,5);return (t(b)-t(a)+1440)%1440}
+function calc(recs,c,ym){
+ let m=0,base=0,dc=0,dr=0,db=0,kb=0;
+ for(const r of recs){const x=mins(r.in,r.out);m+=x;base+=r.wage*x/60;dc+=r.dc;dr+=r.dr;db+=r.dc*r.du;kb+=r.dr*r.ku}
+ base=Math.floor(base);
+ const days=recs.length,total=base+db+kb;
+ const span=c.basis==="cal"&&days?new Date(+ym.slice(0,4),+ym.slice(5),0).getDate():days;
+ const free=span*c.nontax,taxable=Math.max(0,total-free);
+ const tax=Math[c.round](Math.round(taxable*Math.round(c.rate*100))/10000);
+ return {days,m,base,dc,db,dr,kb,total,free,taxable,tax,net:total-tax}
+}
+//END
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const yen=n=>Number(n).toLocaleString("ja-JP")+"円";
+const hm=m=>Math.floor(m/60)+"時間"+(m%60?m%60+"分":"");
+const now=new Date(),pad=n=>String(n).padStart(2,"0");
+const today=now.getFullYear()+"-"+pad(now.getMonth()+1)+"-"+pad(now.getDate());
+const KEY="snack_v1";let S={},ready=false,tab="home",month=today.slice(0,7),edit=null,sedit=null,pick="";
+const cfg=()=>({...DEF,...S.cfg});
+const staff=()=>Object.keys(S).filter(k=>k[0]==="s").map(k=>({id:k,...S[k]}));
+const active=()=>staff().filter(s=>!s.del);
+const allRecs=()=>Object.keys(S).filter(k=>k[0]==="m").flatMap(k=>Object.entries(S[k].recs||{}).map(([key,r])=>({...r,key,sid:key.split("|")[0],date:key.split("|")[1]})));
+function payroll(ym){const rs=allRecs().filter(r=>r.date.startsWith(ym));
+ return staff().map(s=>{const mine=rs.filter(r=>r.sid===s.id).sort((a,b)=>a.date.localeCompare(b.date));return {s,mine,...calc(mine,cfg(),ym)}}).filter(p=>p.days||!p.s.del)}
+const sum=(a,k)=>a.reduce((t,p)=>t+p[k],0);
+function ask(text){return new Promise(res=>{$("mt").textContent=text;$("modal").style.display="flex";const end=v=>{$("modal").style.display="none";res(v)};$("ok").onclick=()=>end(true);$("no").onclick=()=>end(false)})}
+async function put(id,data){
+ if(!ready){$("msg").textContent="データの読み込みが終わるまで保存できません";throw 0}
+ try{const n={...S};if(data)n[id]=data;else delete n[id];localStorage.setItem(KEY,JSON.stringify(n));S=n;$("msg").textContent=""}
+ catch(e){$("msg").textContent="保存に失敗しました。プライベートブラウズを解除してお試しください";throw e}}
+async function putRec(key,rec){const id="m_"+key.split("|")[1].slice(0,7),recs={...(S[id]&&S[id].recs)};if(rec)recs[key]=rec;else delete recs[key];await put(id,{recs})}
+const field=(id,label,type,val,extra="")=>`<label for="${id}">${label}</label><input id="${id}" type="${type}" value="${esc(val)}" ${extra}>`;
+const line=(a,b)=>`<div class="line"><span>${a}</span><span>${b}</span></div>`;
+const num='inputmode="numeric" min="0"';
+const views={
+home(){const p=payroll(today.slice(0,7));return `<h1>${+today.slice(5,7)}月のまとめ</h1>`+[["総支給額","total"],["税金合計","tax"],["手取り総額","net"]].map(([l,k])=>`<div class="card">${l}<div class="big">${yen(sum(p,k))}</div></div>`).join("")+`<div class="card">登録スタッフ <b>${active().length}人</b></div><button class="gold wide" data-a="list">今月の給与一覧へ</button>`},
+staff(){const s=S[sedit]||{name:"",wage:""};return `<h1>スタッフ管理</h1><div class="card"><b>${sedit?"編集":"新規登録"}</b>${field("name","名前","text",s.name)}${field("wage","時給（円）","number",s.wage,num)}<button class="gold wide" data-a="ssave">${sedit?"更新":"登録"}する</button></div>`+active().map(x=>`<div class="card"><b>${esc(x.name)}</b>　時給 ${yen(x.wage)}<div class="row btn"><button data-a="hist" data-i="${x.id}">給与履歴</button><button data-a="sedit" data-i="${x.id}">編集</button><button data-a="sdel" data-i="${x.id}">削除</button></div></div>`).join("")},
+work(){const list=staff().filter(x=>!x.del||allRecs().some(r=>r.sid===x.id));if(!list.length)return '<h1>出勤入力</h1><p>先に「スタッフ」で登録してください。</p>';
+ if(!list.some(x=>x.id===pick))pick="";const r=edit||{sid:pick||list[0].id,date:today,in:"20:00",out:"01:00",dc:0,dr:0};pick=r.sid;
+ const opts=list.map(x=>`<option value="${x.id}" ${x.id===r.sid?"selected":""}>${esc(x.name)}</option>`).join("");
+ const mine=allRecs().filter(x=>x.sid===r.sid).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,31);
+ return `<h1>${edit?"出勤の編集":"出勤入力"}</h1><div class="card"><label for="sid">スタッフ</label><select id="sid">${opts}</select>${field("date","出勤日","date",r.date)}${field("in","出勤時間","time",r.in)}${field("out","退勤時間（出勤より早い時刻は翌日）","time",r.out)}${field("dc","同伴回数","number",r.dc,num)}${field("dr","ドリンク数","number",r.dr,num)}<button class="gold wide" data-a="rsave">保存する</button>${edit?'<button class="wide" data-a="cancel">編集をやめる</button>':""}</div>`+mine.map(x=>`<div class="card">${x.date}　${x.in}〜${x.out}（${hm(mins(x.in,x.out))}）<br>同伴${x.dc}回・ドリンク${x.dr}杯<div class="row btn"><button data-a="redit" data-i="${x.key}">編集</button><button data-a="rdel" data-i="${x.key}">削除</button></div></div>`).join("")},
+pay(){const p=payroll(month);return `<h1>給与明細</h1>${field("month","対象月","month",month)}<div class="card" style="margin-top:12px">全員の手取り合計<div class="big">${yen(sum(p,"net"))}</div>${[["総支給額","total"],["基本給","base"],["同伴バック","db"],["ドリンクバック","kb"],["非課税分","free"],["課税対象額","taxable"],["税金","tax"]].map(([l,k])=>line(l,yen(sum(p,k)))).join("")}</div>`+p.map(x=>`<div class="card"><b>${esc(x.s.name)}</b>${x.s.del?"（削除済み）":""}<div class="big">${yen(x.net)}</div>${rows(x).slice(1,-1).map(([l,v,u])=>line(l,u==="y"?yen(v):u==="m"?hm(v):v+u)).join("")}</div>`).join("")+'<button class="gold wide" data-a="csv">CSVを表示</button>'},
+set(){const c=cfg(),sel=(id,l,o)=>`<label for="${id}">${l}</label><select id="${id}">${o.map(([v,t])=>`<option value="${v}" ${c[id]===v?"selected":""}>${t}</option>`).join("")}</select>`;
+ return `<h1>設定</h1><div class="card">${field("douhan","同伴バック単価（円）","number",c.douhan,num)}${field("drink","ドリンクバック単価（円）","number",c.drink,num)}${field("nontax","1日あたりの非課税額（円）","number",c.nontax,num)}${field("rate","税率（%）","number",c.rate,'step="0.01" inputmode="decimal"')}${sel("round","税金の端数処理",[["floor","切り捨て"],["round","四捨五入"],["ceil","切り上げ"]])}${sel("basis","非課税にする日数",[["work","出勤日数"],["cal","その月の暦日数"]])}<button class="gold wide" data-a="csave">設定を保存</button></div><div class="card"><b>バックアップ</b><button class="wide" data-a="backup">バックアップを表示</button><label for="paste">復元（バックアップの文字を貼り付け）</label><textarea id="paste" rows="4"></textarea><button class="wide" data-a="restore">復元する</button></div>`}};
+function rows(x){const w=[...new Set(x.mine.map(r=>r.wage))];return [["スタッフ名",x.s.name,""],["時給",w.length>1?w.join("/"):w[0]??x.s.wage,w.length>1?"円":"y"],["出勤日数",x.days,"日"],["総勤務時間",x.m,"m"],["基本給",x.base,"y"],["同伴回数",x.dc,"回"],["同伴バック",x.db,"y"],["ドリンク数",x.dr,"杯"],["ドリンクバック",x.kb,"y"],["総支給額",x.total,"y"],["非課税分",x.free,"y"],["課税対象額",x.taxable,"y"],["税金",x.tax,"y"],["手取り額",x.net,"y"]]}
+function render(){$("view").innerHTML=views[tab]();$("nav").innerHTML=[["home","ホーム"],["staff","スタッフ"],["work","出勤"],["pay","明細"],["set","設定"]].map(([k,l])=>`<button data-t="${k}" class="${k===tab?"on":""}">${l}</button>`).join("")}
+function save(title,data){$("view").innerHTML=`<h1>${title}</h1><p>コピーして、メモアプリなどに貼り付けて保管してください。</p><textarea id="out" rows="10" readonly>${esc(data)}</textarea><button class="gold wide" data-a="copy">コピーする</button><button class="wide" data-a="back">戻る</button>`;scrollTo(0,0)}
+const int=id=>{const v=$(id).value.trim(),n=Number(v);if(v===""||!Number.isInteger(n)||n<0){$("msg").textContent="数字は0以上の整数で入力してください";throw 0}return n};
+const acts={
+list(){month=today.slice(0,7);tab="pay"},
+async ssave(){const name=$("name").value.trim(),wage=int("wage");if(!name){$("msg").textContent="名前を入力してください";return}await put(sedit||"s_"+Date.now().toString(36),{name,wage});sedit=null},
+sedit(i){sedit=i;scrollTo(0,0)},
+async sdel(i){if(await ask(S[i].name+"さんを削除しますか？過去の給与記録は明細に残ります。")){await put(i,{...S[i],del:true});if(pick===i)pick="";if(sedit===i)sedit=null}},
+hist(i){const ms=[...new Set(allRecs().filter(r=>r.sid===i).map(r=>r.date.slice(0,7)))].sort().reverse();$("view").innerHTML=`<h1>${esc(S[i].name)}さんの給与履歴</h1>`+(ms.map(m=>{const p=payroll(m).find(x=>x.s.id===i);return `<div class="card">${m}　${p.days}日<div class="big">${yen(p.net)}</div>総支給 ${yen(p.total)}／税 ${yen(p.tax)}</div>`}).join("")||"<p>記録はまだありません。</p>")+'<button class="wide" data-a="back">戻る</button>';return true},
+back(){},
+async rsave(){const sid=$("sid").value,date=$("date").value,a=$("in").value,b=$("out").value,dc=int("dc"),dr=int("dr");
+ if(!date||!a||!b||!mins(a,b)){$("msg").textContent="日付と、異なる出勤・退勤時間を入力してください";return}
+ const key=sid+"|"+date,old=allRecs().find(r=>r.key===key);
+ if(old&&(!edit||edit.key!==key)&&!await ask("この日の記録があります。上書きしますか？"))return;
+ const c=cfg(),keep=edit&&edit.sid===sid?edit:old;
+ await putRec(key,{in:a,out:b,dc,dr,wage:keep?keep.wage:S[sid].wage,du:keep?keep.du:c.douhan,ku:keep?keep.ku:c.drink});
+ if(edit&&edit.key!==key)await putRec(edit.key,null);
+ edit=null;pick=sid;await ask("保存しました（"+date+"）")},
+redit(i){edit=allRecs().find(r=>r.key===i);scrollTo(0,0)},
+cancel(){edit=null},
+async rdel(i){if(await ask(i.split("|")[1]+"の記録を削除しますか？")){await putRec(i,null);if(edit&&edit.key===i)edit=null}},
+async csave(){const rate=Number($("rate").value);if($("rate").value===""||!(rate>=0&&rate<=100)){$("msg").textContent="税率は0〜100で入力してください";return}
+ await put("cfg",{douhan:int("douhan"),drink:int("drink"),nontax:int("nontax"),rate,round:$("round").value,basis:$("basis").value});await ask("設定を保存しました")},
+async csv(){const p=payroll(month),q=v=>'"'+String(v).replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"';if(!p.length)return;
+ const head=rows(p[0]).map(r=>r[0]==="総勤務時間"?"総勤務時間(分)":r[0]);
+ const total=head.map((h,i)=>i===0?"合計":i===1?"":p.reduce((t,x)=>t+rows(x)[i][1],0));
+ save("CSV（"+month+"）",[head,...p.map(x=>rows(x).map(r=>r[1])),total].map(r=>r.map(q).join(",")).join("\r\n"));return true},
+backup(){save("バックアップ（"+today+"）",JSON.stringify({app:"snack",docs:S}));return true},
+async copy(){const o=$("out");try{await navigator.clipboard.writeText(o.value);await ask("コピーしました")}catch(e){o.select();$("msg").textContent="文字を長押ししてコピーしてください"}return true},
+async restore(){try{const j=JSON.parse($("paste").value);
+ const good=j.app==="snack"&&j.docs&&Object.entries(j.docs).every(([k,v])=>/^(cfg|s_\w+|m_\d{4}-\d\d)$/.test(k)&&v&&typeof v==="object");
+ if(!good)throw 0;
+ if(!await ask("今のデータをすべてバックアップの内容に置き換えます。よろしいですか？"))return true;
+ localStorage.setItem(KEY,JSON.stringify(j.docs));S=j.docs;await ask("復元しました")}
+ catch(x){$("msg").textContent="復元できませんでした。貼り付けた内容を確認してください";return true}}};
+document.addEventListener("click",async e=>{const b=e.target.closest("[data-a],[data-t]");if(!b||b.disabled)return;
+ if(b.dataset.t){tab=b.dataset.t;edit=sedit=null;$("msg").textContent="";render();scrollTo(0,0);return}
+ b.disabled=true;$("msg").textContent="";
+ try{if(!await acts[b.dataset.a](b.dataset.i))render()}catch(x){b.disabled=false}});
+document.addEventListener("change",async e=>{const t=e.target;
+ if(t.id==="month"&&t.value){month=t.value;render()}
+ if(t.id==="sid"){pick=t.value;edit=null;render()}});
+render();
+try{const t=localStorage.getItem(KEY);S=t?JSON.parse(t):{};ready=true;$("msg").textContent=""}catch(e){$("msg").textContent="保存データを読み込めません。Safariの通常モードで開き直してください"}
+render();
+</script></body></html>
